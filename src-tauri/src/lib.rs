@@ -2,6 +2,7 @@ mod api;
 mod media;
 mod net;
 mod session;
+mod source;
 
 use api::Api;
 use tauri::Manager;
@@ -13,6 +14,7 @@ pub fn run() {
         .setup(|app| {
             if let Ok(dir) = app.path().app_data_dir() {
                 let _ = std::fs::create_dir_all(&dir);
+                crate::source::bind(dir.clone());
                 let state: tauri::State<Api> = app.state();
                 state.session.bind(dir);
             }
@@ -32,6 +34,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             api::app_boot,
+            api::source_status,
+            api::source_search,
+            api::source_apply,
+            api::source_notice,
             api::debug_log,
             api::api_login,
             api::api_register,

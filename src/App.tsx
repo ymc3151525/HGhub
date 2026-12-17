@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from "react";
 import { useStore, type Page, type Tab } from "./store";
 import { selfTest, mediaPlaybackProbe } from "./api";
 import { addPluginListener, invoke } from "@tauri-apps/api/core";
@@ -13,33 +13,30 @@ import LoginModal from "./components/LoginModal";
 import { ToastHost } from "./components/ui";
 import { WindowsRail, WindowsTitleBar } from "./components/WindowsChrome";
 import ResizeHandles from "./components/ResizeHandles";
-import { IGrid, IGridF, IHome, IHomeF, ISearch, IUser, IUserF, Logo } from "./icons";
+import { IGrid, IGridF, IHome, IHomeF, ISearch, IUser, IUserF } from "./icons";
 
-/* ============ 底部标签栏（Android）—— 细瘦纯文字、低侵入 ============ */
+/* ============ 底部标签栏（Android）—— 抖音/红果式图标+文字 ============ */
+const TAB_H = 52;
+
 function TabBar() {
   const { tab, setTab } = useStore();
-  const items: { k: Tab; label: string }[] = [
-    { k: "home", label: "首页" },
-    { k: "search", label: "搜索" },
-    { k: "category", label: "分类" },
-    { k: "profile", label: "我的" },
+  const items: { k: Tab; label: string; Icon: ComponentType<{ size?: number; strokeWidth?: number }>; IconF: ComponentType<{ size?: number; strokeWidth?: number }> }[] = [
+    { k: "home", label: "首页", Icon: IHome, IconF: IHomeF },
+    { k: "search", label: "搜索", Icon: ISearch, IconF: ISearch },
+    { k: "category", label: "分类", Icon: IGrid, IconF: IGridF },
+    { k: "profile", label: "我的", Icon: IUser, IconF: IUserF },
   ];
   const onVideo = tab === "home";
   return (
-    <nav className={`absolute bottom-0 inset-x-0 z-30 ${onVideo ? "" : "bg-s2/95 elev-up"}`}
-      style={{ paddingBottom: "var(--sab, 0px)" }}>
-      <div className="h-[42px] flex items-center px-1">
-        {items.map(({ k, label }) => {
+    <nav className={`hg-tabbar ${onVideo ? "is-feed" : "is-solid"}`} style={{ paddingBottom: "var(--sab, 0px)" }}>
+      <div className="hg-tabbar-row" style={{ height: TAB_H }}>
+        {items.map(({ k, label, Icon, IconF }) => {
           const on = tab === k;
+          const Glyph = on ? IconF : Icon;
           return (
-            <button key={k} onClick={() => setTab(k)} className="flex-1 h-full flex flex-col items-center justify-center pressable">
-              <span className={`text-[13px] leading-none transition-colors duration-200 ${on
-                ? (onVideo ? "font-bold text-white" : "font-bold text-on")
-                : (onVideo ? "font-normal text-white/55" : "font-normal text-mut")}`}
-                style={onVideo ? { textShadow: "0 1px 8px rgba(0,0,0,.7)" } : undefined}>
-                {label}
-              </span>
-              <span className={`mt-[5px] w-[3px] h-[3px] rounded-full transition-opacity duration-200 ${on ? (onVideo ? "bg-white" : "bg-primary") : "opacity-0"}`} />
+            <button key={k} type="button" onClick={() => setTab(k)} className={`hg-tab ${on ? "is-on" : ""}`} aria-current={on ? "page" : undefined}>
+              <Glyph size={22} strokeWidth={on && k === "search" ? 2.6 : 2} />
+              <span>{label}</span>
             </button>
           );
         })}
@@ -102,7 +99,7 @@ function AppBody() {
 
   const vis = (k: Tab) => (tab === k ? "absolute inset-0" : "absolute inset-0 invisible pointer-events-none");
   const pageActive = stack.length === 0 && !loginOpen;
-  const bottomInset = platform === "android" ? (fs ? 0 : 48) : 14;
+  const bottomInset = platform === "android" ? (fs ? 0 : TAB_H) : 14;
   /* 栈页（从搜索/分类/我的进入的播放页、图文页）不显示底栏：
      底栏会盖住评论抽屉的输入框，且这些页面本身是沉浸的 */
   const stackInset = platform === "android" ? (fs ? 0 : 20) : 14;
@@ -248,7 +245,9 @@ export default function App() {
   useEffect(() => {
     if (!import.meta.env.DEV) return;
     const t = window.setTimeout(() => {
-      selfTest().then((r) => { invoke("debug_log", { msg: r }).catch(() => {}); }).catch(() => {});
+      selfTest().then((r) => {
+        invoke("debug_log", { msg: r }).catch(() => {});
+      }).catch(() => {});
     }, 2500);
     return () => window.clearTimeout(t);
   }, []);

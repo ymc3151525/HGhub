@@ -5,6 +5,15 @@ import type {
 
 /* ── 运行环境 ───────────────────────────────────────────── */
 
+export type SourceItem = {
+  key: string;
+  name: string;
+  url: string;
+  ok: boolean;
+  ms: number;
+  error: string;
+};
+
 export const isAndroid = /Android/i.test(navigator.userAgent);
 export const platform: "android" | "windows" = isAndroid ? "android" : "windows";
 
@@ -21,10 +30,29 @@ export const playlist = (url: string) => `${LOCAL}/hls?u=${encodeURIComponent(ur
 
 /* ── 调用封装 ───────────────────────────────────────────── */
 
+function publishLine(line: string) {
+  window.dispatchEvent(new CustomEvent("hg-line", { detail: line }));
+}
+
+let drainChain: Promise<void> = Promise.resolve();
+
+/** 自动换线成功后只提示一次。手动「应用」不走这条。 */
+function drainLineNotice() {
+  drainChain = drainChain.then(async () => {
+    try {
+      const n = await invoke<{ line?: string | null }>("source_notice");
+      if (n?.line) publishLine(n.line);
+    } catch { /* 旧包没有这条命令时忽略 */ }
+  });
+}
+
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   try {
-    return (await invoke(cmd, args)) as T;
+    const result = (await invoke(cmd, args)) as T;
+    if (cmd !== "source_notice") drainLineNotice();
+    return result;
   } catch (e) {
+    if (cmd !== "source_notice") drainLineNotice();
     throw new Error(typeof e === "string" ? e : "请求失败，请检查网络");
   }
 }
@@ -32,7 +60,18 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 /* ── 接口 ───────────────────────────────────────────────── */
 
 export const api = {
-  boot: () => call<{ user: User | null; logged_in: boolean; base: string }>("app_boot"),
+  boot: () => call<{ user: User | null; logged_in: boolean; base: string; env_locked?: boolean }>("app_boot"),
+  sourceStatus: () =>
+    call<{ base: string; domestic?: string; overseas?: string; env_locked: boolean }>("source_status"),
+  sourceSearch: () =>
+    call<{
+      current: string;
+      domestic?: string;
+      overseas?: string;
+      env_locked: boolean;
+      items: SourceItem[];
+    }>("source_search"),
+  sourceApply: (url: string) => call<{ base: string }>("source_apply", { url }),
   login: (username: string, password: string) =>
     call<{ user: User }>("api_login", { username, password }),
   register: (username: string, password: string, email = "") =>

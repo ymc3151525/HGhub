@@ -94,6 +94,8 @@ type Store = {
   volume: number; setVolume: (v: number) => void;
   searchHist: string[]; addSearch: (q: string) => void; clearSearchHist: () => void;
   toasts: Toast[]; toast: (msg: string, icon?: Toast["icon"]) => void;
+  /** 启动时的线路检查结束（成功或失败）后才拉首页，避免用失效基址先打一枪。 */
+  lineReady: boolean;
 };
 
 const Ctx = createContext<Store>(null as unknown as Store);
@@ -108,6 +110,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loginOpen, setLoginOpen] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [lineReady, setLineReady] = useState(false);
   const [theater, setTheaterState] = useState(false);
   const [fs, setFsState] = useState(false);
   const toastSeq = useRef(0);
@@ -124,7 +127,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     api.boot()
       .then((r) => { if (r.user && (r.user as User).id) setUser(r.user as User); })
-      .catch(() => { /* 离线也能用 */ });
+      .catch(() => { /* 离线也能用 */ })
+      .finally(() => setLineReady(true));
   }, []);
 
   const toast = useCallback((msg: string, icon?: Toast["icon"]) => {
@@ -132,6 +136,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setToasts((t) => [...t.slice(-2), { id, msg, icon }]);
     window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 2200);
   }, []);
+
+  useEffect(() => {
+    const onLine = (ev: Event) => {
+      const line = (ev as CustomEvent<string>).detail;
+      toast(line ? `已切换线路 · ${line}` : "已切换线路", "ok");
+    };
+    window.addEventListener("hg-line", onLine);
+    return () => window.removeEventListener("hg-line", onLine);
+  }, [toast]);
 
   const setTab = useCallback((t: Tab) => { setTabRaw(t); setStack([]); }, []);
   const push = useCallback((pg: PageInput) => {
@@ -208,8 +221,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     toggleLikeLocal, toggleFavLocal, toggleFollowLocal, addHistory, clearHistory, clearLocal,
     muted: p.muted, setMuted, volume: p.volume, setVolume, theater, setTheater, fs, setFs,
     searchHist: p.searchHist, addSearch, clearSearchHist,
-    toasts, toast,
-  }), [theme, tab, setTab, stack, push, pop, user, loginOpen, logout,
+    toasts, toast, lineReady,
+  }), [theme, tab, setTab, stack, push, pop, user, loginOpen, logout, lineReady,
     p, toggleLikeLocal, toggleFavLocal, toggleFollowLocal, addHistory, clearHistory, clearLocal,
     setMuted, setVolume, addSearch, clearSearchHist, toasts, toast, theater, setTheater, fs, setFs]);
 

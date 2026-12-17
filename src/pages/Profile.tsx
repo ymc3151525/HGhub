@@ -1,9 +1,129 @@
 import { useEffect, useState } from "react";
-import { api, cover, fmt, platform } from "../api";
+import { api, cover, fmt, platform, type SourceItem } from "../api";
 import type { Detail, User } from "../types";
 import { useStore } from "../store";
 import { Avatar, Empty, Img, Modal, Toggle } from "../components/ui";
 import { IBroom, IChevR, IClock, IHeart, IInfo, ILink, ILogout, IMoon, IStar, ISun, IUser, IUserF } from "../icons";
+
+function hostOf(url: string) {
+  return url.replace(/^https:\/\//, "");
+}
+
+function roleLabel(key: string, name: string) {
+  if (key === "latest") return "国内";
+  if (key === "permanent") return "国外";
+  return name || key;
+}
+
+function SourceLines({ toast }: { toast: (msg: string, icon?: "ok" | "heart" | "star" | "info") => void }) {
+  const [base, setBase] = useState("");
+  const [domestic, setDomestic] = useState("");
+  const [overseas, setOverseas] = useState("");
+  const [locked, setLocked] = useState(false);
+  const [items, setItems] = useState<SourceItem[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [applying, setApplying] = useState("");
+
+  const readStatus = () => {
+    api.sourceStatus().then((s) => {
+      setBase(s.base);
+      setDomestic(s.domestic || "");
+      setOverseas(s.overseas || "");
+      setLocked(s.env_locked);
+    }).catch(() => {});
+  };
+
+  useEffect(() => { readStatus(); }, []);
+
+  const search = async () => {
+    setBusy(true);
+    try {
+      const r = await api.sourceSearch();
+      setBase(r.current);
+      setDomestic(r.domestic || "");
+      setOverseas(r.overseas || "");
+      setLocked(r.env_locked);
+      setItems(r.items);
+      const n = r.items.filter((i) => i.ok).length;
+      toast(n ? `核验通过 ${n} 条官方线路` : "没有核验通过的线路", n ? "ok" : "info");
+    } catch (e) {
+      toast((e as Error).message || "检索失败", "info");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const apply = async (url: string) => {
+    setApplying(url);
+    try {
+      const r = await api.sourceApply(url);
+      setBase(r.base);
+      readStatus();
+      toast("已应用该线路", "ok");
+    } catch (e) {
+      toast((e as Error).message || "应用失败", "info");
+    } finally {
+      setApplying("");
+    }
+  };
+
+  return (
+    <div className="mt-5 rounded-(--r-md) bg-s2 p-3.5">
+      <div className="flex items-center gap-2">
+        <span className="w-8 h-8 rounded-full bg-s3 flex items-center justify-center text-primary"><ILink size={16} /></span>
+        <div className="flex-1 min-w-0">
+          <div className="text-[12.5px] text-on">线路</div>
+          <div className="text-[10.5px] text-mut truncate">{base ? `当前 ${hostOf(base)}` : "读取中…"}{locked ? " · 环境变量锁定" : ""}</div>
+        </div>
+        <button onClick={search} disabled={busy}
+          className="h-8 px-3 rounded-(--r-ctl) bg-s3 text-[11.5px] text-on pressable disabled:opacity-60">
+          {busy ? "检索中…" : "检索"}
+        </button>
+      </div>
+      {( [["国内", domestic], ["国外", overseas]] as const).map(([label, url]) => {
+        if (!url) return null;
+        const hit = items.find((it) => it.url === url);
+        return (
+        <div key={label} className="mt-2 flex items-center gap-2 rounded-(--r-sm) bg-s3/70 px-2.5 py-2">
+          <div className="flex-1 min-w-0">
+            <div className="text-[12px] text-on">{label}</div>
+            <div className={`text-[10px] truncate ${hit && !hit.ok ? "text-danger" : "text-mut"}`}>
+              {hostOf(url)}{hit ? ` · ${hit.ok ? `${hit.ms}ms` : hit.error}` : ""}
+            </div>
+          </div>
+          <button disabled={locked || url === base || applying === url} onClick={() => apply(url)}
+            className="shrink-0 h-7 px-2.5 rounded-(--r-ctl) text-[11px] pressable disabled:opacity-40"
+            style={url === base ? { color: "var(--p-primary)" } : undefined}>
+            {url === base ? "当前" : applying === url ? "…" : "使用"}
+          </button>
+        </div>
+        );
+      })}
+      {items.length > 0 && (
+        <div className="mt-3 space-y-1.5">
+          {items.filter((it) => it.url !== domestic && it.url !== overseas).map((it) => {
+            const on = it.url === base;
+            return (
+              <div key={it.url} className="flex items-center gap-2 rounded-(--r-sm) bg-s3/70 px-2.5 py-2">
+                <div className="flex-1 min-w-0">
+                  <div className="text-[12px] text-on truncate">{roleLabel(it.key, it.name)}</div>
+                  <div className={`text-[10px] truncate ${it.ok ? "text-mut" : "text-danger"}`}>
+                    {hostOf(it.url)} · {it.ok ? `${it.ms}ms` : it.error}
+                  </div>
+                </div>
+                <button disabled={locked || !it.ok || on || applying === it.url} onClick={() => apply(it.url)}
+                  className="shrink-0 h-7 px-2.5 rounded-(--r-ctl) text-[11px] pressable disabled:opacity-40"
+                  style={on ? { color: "var(--p-primary)" } : undefined}>
+                  {on ? "当前" : applying === it.url ? "…" : "应用"}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function Profile({ wide }: { wide: boolean }) {
   const { user, setUser, loginOpen, setLoginOpen, logout, theme, setTheme, history, favs, clearHistory, clearLocal, push, toast } = useStore();
@@ -106,6 +226,8 @@ export default function Profile({ wide }: { wide: boolean }) {
               <li>· 发表评论与回复</li>
             </ul>
           </div>
+
+          <SourceLines toast={toast} />
         </div>
       </div>
     );
@@ -171,6 +293,8 @@ export default function Profile({ wide }: { wide: boolean }) {
             <button onClick={clearHistory} className="mt-3 w-full h-9 rounded-(--r-ctl) bg-s3 text-[12px] text-mut pressable">清空观看历史</button>
           )}
         </div>
+
+        <SourceLines toast={toast} />
 
         {/* 设置 */}
         <div className="mt-5 rounded-(--r-md) bg-s2 divide-y divide-white/5">

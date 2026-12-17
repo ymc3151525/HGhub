@@ -3,6 +3,98 @@
 > 面向 HGhub 客户端（Rust + Tauri 2 / Windows + Android）。
 > 全部结论来自真实站点抓取与实测，未做签名逆向，只复用站点自身「浏览器同源请求」的行为。
 
+## 2026-11-11 复测（对照现行站点）
+
+首页 `window.__cloudfrontCompat`：`encryptedAPIEnabled=true`，`endpoint=/api/edge/request`。浏览器侧新增 ECDH 加密通道，**明文路径与旧信封目前仍可用**。
+
+### 入口
+
+| 用途 | 地址 | 本机实测 |
+| --- | --- | --- |
+| 永久主站 | `https://huangguoai.com` | 直连 DNS 污染到 Facebook 段（`157.240.8.50` / `face:b00c`），reqwest/curl 失败；走系统代理 `127.0.0.1:7897` 后正常 |
+| 品牌域 | `https://huangguoai.io` | 同主站 API；无代理时无法解析 |
+| 中转发布页 | `https://huangguoai.ai` | 只发线路，无 `/api/**` |
+| Cloudflare Pages | `https://huangguoai.pages.dev` | 地址发布页 |
+| 大陆线路 | `https://<随机>.adihsppe.cc` | **可直连**，API 与主站相同。当日 `GET /api/site/entries` 给出 `https://jwl1b.adihsppe.cc` |
+
+拉线路：
+
+```
+GET /api/site/entries     → { entries: [{key,name,url}] }   // latest / permanent / backup
+GET /api/site/go-home     → { routes, permanent, contacts, faqs }
+```
+
+客户端默认基址改为大陆线路，可用环境变量 `HGHUB_API_BASE` 覆盖。
+
+### 客户端线路检索（PC / 安卓同一套）
+
+写死域名会过期。运行时流程：
+
+1. **种子**（只用来拉官方名单，不当最终源）：上次成功基址、`huangguoai.pages.dev` 发布页、编译期兜底大陆线、`huangguoai.com`。
+2. **名单**：`GET /api/site/entries` 的 `latest` / `permanent` / `backup`。发布页脚本里扫到的 `https://` 也只作为再拉 entries 的种子。
+3. **门禁**：对该 origin `POST /api/edge/request`，`path=/api/videos?page=1&size=1`，要求 `status=1` 且 `data.items` 非空。
+4. **应用**：`HGHUB_API_BASE` 优先且锁定，锁定后不自动换国内或国外。否则记下两条：`latest` 为国内，`permanent` 为国外。业务请求先走边缘信封；边缘返回 503 时对同一地址直连 path。核验同样如此，要求 `/api/videos` 有条目。国内优先，国内不通才切国外，并提示「已切换线路 · 国内/国外」。域名轮换靠下次启动重新拉 entries，不用重打包。
+
+不自动逆向站点 JS。线路通但 items 为空时提示契约变了，不把第三方搜索结果当源。
+
+### 播放（破坏性变更）
+
+`GET /api/videos/{id}/play?ep=` 仍返回 200，但 `video_url` / `video_url_hevc` **恒为空**。详情 `GET /api/videos/{id}` 同样不再带播放地址。
+
+现行取流：
+
+```
+POST /api/videos/{id}/episodes/{ep}/playback
+body: {}
+```
+
+```json
+{
+  "mode": 1,
+  "timestamp": 1794395400,
+  "manifest_method": "GET",
+  "cdn": { "authKey": "x-cdn-auth", "authValue": "...", "app": "150", "m3u8Enabled": true },
+  "id": "12",
+  "ep": 1,
+  "streams": {
+    "main": "https://yd-lphu-long.hzjvlo.cn/....m3u8?auth_key=...&via_m=dx150",
+    "hevc": "https://yd-lphu-long.hzjvlo.cn/m3m/....m3u8?...",
+    "preview": "..."
+  }
+}
+```
+
+- body 里带 `{ep:1}` 会返回 `status:0, msg:"播放参数无效"`，集号只放路径。
+- 帖子：`POST /api/posts/{id}/playback`，结构相同。
+- CDN 允许头 `x-cdn-auth`；带 `auth_key` 的 m3u8 无额外头也能 200。
+- 封面 AES 密钥未变：`f5d965df75336270` / `97b60394abc2fbe1`。
+
+### 浏览器加密通道（可选，本客户端暂不接）
+
+四个入口：`POST /api/{user,playback,public,dynamic}/request`。协议 `dx150-edge-v1`：P-256 ECDH → HKDF-SHA256 → AES-256-GCM。hello 换 `kid/sid/salt`，随后 `type=call` 传密文。
+
+### 新公开接口（均 200，信封与直连都通）
+
+| 路径 | 用途 |
+| --- | --- |
+| `GET /api/home` | 首页 banners + 槽位 |
+| `GET /api/home/latest` | 最新 |
+| `GET /api/home/recommends` | 推荐 |
+| `GET /api/feed/today` | 今日信息流 |
+| `GET /api/feed/recommend` | 推荐流 |
+| `GET /api/feed/post/today` | 今日吃瓜 |
+| `GET /api/search/hot` | 热搜词 |
+| `GET /api/search/suggest?q=` | 搜索建议 |
+| `GET /api/site/categories/video` | 分类路由（`ai-mogai` 等） |
+| `GET /api/site/config` | cdn_host / feeds |
+| `GET /api/whoami` | `{ip,country}` |
+
+`POST /api/videos/recommend` 要 POST，GET 会 400。`GET /api/account/me` 未登录 401。
+
+站点完整路由表见首页 `__cloudfrontCompat.encryptedAPIRoutes`（public 38 / dynamic 24 / playback 6 / user 56）。
+
+---
+
 ## 0. 基础信息
 
 | 项 | 值 |
@@ -274,6 +366,9 @@ GET /api/videos/{id}
 | `is_finished` / `is_original` / `video_type` | 状态位 |
 
 ### 6.2 取指定集播放地址
+
+> **2026-11 起请用 §「复测」里的 `POST /api/videos/{id}/episodes/{ep}/playback`。**  
+> 下面这条旧 GET 仍 200，但 `video_url` 已恒为空，不能再当播放地址。
 
 ```
 GET /api/videos/{id}/play?ep={集号}&page_texts=0

@@ -22,8 +22,8 @@ Windows / Android 双端 · Fluent 设计 · 沉浸式竖屏播放
 - **排行榜**：热播榜 / 推荐榜 / 潜力榜
 - **搜索**：关键词搜索、搜索历史、热门题材、分页加载
 - **吃瓜**：图文与图文+视频混排，视频直接播放，纯图文在应用内阅读
-- **我的**：登录/注册、收藏与观看历史、深浅主题、关于、清理缓存
-- **双端外壳**：Windows 无边框标题栏 + 可折叠侧栏；Android 底部标签栏 + 安全区适配
+- **我的**：登录/注册、收藏与观看历史、官方线路检索与应用、深浅主题、关于、清理缓存
+- **双端外壳**：Windows 无边框标题栏 + 可折叠侧栏；Android 为抖音/红果式全屏竖滑信息流、右侧互动栏、底部图标标签栏
 
 ## 技术栈
 
@@ -47,7 +47,8 @@ Windows / Android 双端 · Fluent 设计 · 沉浸式竖屏播放
 │  └─ pages/                 Home / Search / Category / Profile / Posts
 ├─ src-tauri/                Rust 后端
 │  └─ src/
-│     ├─ net.rs              请求层（边缘信封 + 重试）
+│     ├─ net.rs              请求层（边缘信封 + 重试 + 失败换线）
+│     ├─ source.rs           官方线路检索 / 核验 / 应用
 │     ├─ api.rs              业务命令
 │     ├─ media.rs            封面解密 + HLS 代理 + 缓存
 │     └─ session.rs          token 持久化
@@ -74,6 +75,7 @@ pnpm android:build    # 产出 APK
 
 - 工程若放在 **exFAT** 盘（不支持符号链接），需保留 `.npmrc` 中的 `node-linker=hoisted`。
 - `esbuild` 需在 `package.json` 的 `pnpm.onlyBuiltDependencies` 中放行，否则 `vite build` 缺少二进制。
+- 上游把线路分成国内（`entries.latest`）和国外（`entries.permanent`）。客户端只认官方种子拉到的这两条，用 `/api/videos` 有数据才应用。边缘接口 503 时改走同一地址的直连。国内优先，国内不通才切国外，并提示「已切换线路 · 国内/国外」。换域名后下次启动会重新拉名单，不用重打包。调试可设 `HGHUB_API_BASE`（会锁定、禁止自动换线）。`huangguoai.com` 在部分网络会 DNS 污染，reqwest 也不走系统代理。
 
 ## 实现要点
 
@@ -82,6 +84,7 @@ pnpm android:build    # 产出 APK
 3. **HLS 代理**：m3u8 与分片经自定义协议转发并改写 `#EXT-X-KEY` / 分片地址，绕开 WebView 的 CORS 与防盗链。
 4. **自定义协议**：Windows 为 `http://hg.localhost/*`，Android 为 `https://hg.localhost/*`（由 Rust 侧按平台生成，避免 WebView 无法解析）。
 5. **不做签名逆向**：只复用浏览器同源行为，接口字段均有文档与实测样本。
+6. **移动端合集**：一部多集时，上滑下一集、下滑上一集，不跟信息流换片。第一集再下滑会停住。最后一集上滑先出现「本集已看完」，再上滑一次或点「下一部」才离开。单集仍是上下滑换片。横滑调进度、长按倍速不变。
 
 接口细节见 [docs/API.md](docs/API.md)。
 
@@ -117,6 +120,14 @@ cd src-tauri/gen/android
 **3. Android 构建提示找不到 SDK / NDK**
 
 需要设置 `ANDROID_HOME`（Android SDK 根目录）、`NDK_HOME`（`$ANDROID_HOME/ndk/<版本>`）与 `JAVA_HOME`（JDK 17）。
+
+**4. 模拟器白屏 `Failed to request http://<局域网IP>:1420`**
+
+debug 包会把 `devUrl` 写进 native 库。Wi‑Fi IP 一变（例如从 `192.168.0.x` 换成别的网段）旧地址就失效。模拟器请走 `src-tauri/tauri.android.conf.json` 里的 `http://10.0.2.2:1420`（指向电脑 `127.0.0.1`，与当前局域网 IP 无关）；Vite 继续 `host: true` 监听 `0.0.0.0:1420`。换网后需按该配置重编 x86_64 库再装到模拟器。真机调试仍用当时的局域网 IP。
+
+**5. 首页一直转圈 / 信息流失败**
+
+多半是国内域名已轮换，或边缘接口返回 503。客户端会改走直连，并在国内不通时切到国外，成功会提示「已切换线路 · 国内/国外」。仍失败时可在失败页或「我的 → 检索」里再检索。`GET /api/feed/today` 可能是空列表，首页仍走 `/api/videos`。
 
 ## LinuxDO
 https://linux.do/

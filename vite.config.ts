@@ -10,9 +10,12 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
-    host: host || false,
-    hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,
-    watch: { ignored: ["**/src-tauri/**"] },
+    /* 0.0.0.0：模拟器走 10.0.2.2、真机走局域网 IP；TAURI_DEV_HOST 只用于页面 URL / HMR */
+    host: true,
+    hmr: host
+      ? { protocol: "ws", host, port: 1421, clientPort: 1421 }
+      : undefined,
+    watch: { ignored: ["**/src-tauri/**", "**/_emu*.png"] },
   },
   envPrefix: ["VITE_", "TAURI_ENV_*"],
   build: {

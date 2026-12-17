@@ -1,7 +1,8 @@
 //! 业务命令：登录 / 列表 / 详情 / 播放 / 互动。
 
-use crate::net::{edge, BASE};
+use crate::net::edge;
 use crate::session::SessionStore;
+use crate::source;
 use serde_json::{json, Value};
 use tauri::State;
 
@@ -23,6 +24,11 @@ impl Api {
     async fn get(&self, path: &str) -> Result<Value, String> {
         let token = self.token();
         edge("GET", path, None, token.as_deref()).await
+    }
+
+    async fn post(&self, path: &str, body: Option<Value>) -> Result<Value, String> {
+        let token = self.token();
+        edge("POST", path, body, token.as_deref()).await
     }
 
     async fn authed(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
@@ -51,11 +57,34 @@ pub async fn debug_log(app: tauri::AppHandle, msg: String) -> Result<(), String>
 
 #[tauri::command]
 pub async fn app_boot(state: State<'_, Api>) -> Result<Value, String> {
+    let _ = source::failover_if_needed().await;
     Ok(json!({
         "user": state.session.user(),
         "logged_in": state.session.token().is_some(),
-        "base": BASE,
+        "base": source::base(),
+        "env_locked": source::env_locked(),
     }))
+}
+
+#[tauri::command]
+pub async fn source_status() -> Result<Value, String> {
+    Ok(source::status())
+}
+
+#[tauri::command]
+pub async fn source_search() -> Result<Value, String> {
+    Ok(source::search().await)
+}
+
+#[tauri::command]
+pub async fn source_apply(url: String) -> Result<Value, String> {
+    let base = source::apply_verified(&url).await?;
+    Ok(json!({ "base": base }))
+}
+
+#[tauri::command]
+pub async fn source_notice() -> Result<Value, String> {
+    Ok(json!({ "line": source::take_notice() }))
 }
 
 #[tauri::command]
@@ -190,9 +219,35 @@ pub async fn api_video(state: State<'_, Api>, id: i64) -> Result<Value, String> 
 
 #[tauri::command]
 pub async fn api_play(state: State<'_, Api>, id: i64, ep: u32) -> Result<Value, String> {
-    state
-        .get(&format!("/api/videos/{id}/play?ep={ep}&page_texts=0"))
-        .await
+    // 2026-11 起 GET /play 仍 200，但 video_url 恒为空；播放地址改走 POST playback。
+    let data = state
+        .post(
+            &format!("/api/videos/{id}/episodes/{ep}/playback"),
+            Some(json!({})),
+        )
+        .await?;
+    let streams = data.get("streams").cloned().unwrap_or(Value::Null);
+    let video_url = streams
+        .get("main")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if video_url.is_empty() {
+        return Err("暂无播放地址".to_string());
+    }
+    let video_url_hevc = streams
+        .get("hevc")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    Ok(json!({
+        "id": data.get("id").cloned().unwrap_or(json!(id)),
+        "ep_num": data.get("ep").cloned().unwrap_or(json!(ep)),
+        "video_url": video_url,
+        "video_url_hevc": video_url_hevc,
+        "media_id": data.get("media_id").cloned().unwrap_or(json!("")),
+        "playback": data,
+    }))
 }
 
 /* ───────────────────────── 评论 / 互动 ───────────────────────── */
